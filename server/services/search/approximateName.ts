@@ -143,19 +143,22 @@ export function findApproximateNameMatches(
   for (const token of subTokens) if (token.length >= 3) addCodes(token);
 
   if (codes.size > 0) {
-    const placeholders = [...codes].map(() => "?").join(",");
     add(
       sqlite
         .prepare(
           `
       SELECT c.id, c.name FROM contacts c
-      WHERE c.ownerId = ? AND c.phoneticHash IN (${placeholders})
+      WHERE c.ownerId = ? AND c.phoneticHash IN (SELECT value FROM json_each(?))
         AND ${ACTIVE_CONTACT_SQL} ${allowedClause} ${facetClause}
       ORDER BY c.id
       LIMIT ${CANDIDATE_LIMIT}
     `,
         )
-        .all(scope.ownerId, ...codes, ...restrictions) as Candidate[],
+        .all(
+          scope.ownerId,
+          JSON.stringify([...codes]),
+          ...restrictions,
+        ) as Candidate[],
     );
   }
 

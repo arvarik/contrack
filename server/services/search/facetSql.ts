@@ -70,14 +70,6 @@ const NONE = "0";
 const SHOWN_SCORE =
   "CASE WHEN COALESCE(c.isTracked, 0) != 0 AND COALESCE(c.lastContactedAt, '') != '' THEN round(min(100, max(0, c.relationshipScore))) END";
 
-/** The contacts columns the four text facets read. */
-const TEXT_COLUMNS = {
-  role: "c.role",
-  company: "c.company",
-  location: "c.location",
-  industry: "c.industry",
-} as const;
-
 /**
  * The ids of the owner's lists a `list:` value names: by id, by name, or by
  * the name with its spaces as dashes, compared the way `matchesFacet` does.
@@ -140,11 +132,17 @@ function facetSql(
   const needle = facetNeedle(filter);
   switch (filter.field) {
     case "role":
+      params.push(needle);
+      return "facet_contains(c.role, ?)";
     case "company":
+      params.push(needle);
+      return "facet_contains(c.company, ?)";
     case "location":
+      params.push(needle);
+      return "facet_contains(c.location, ?)";
     case "industry":
       params.push(needle);
-      return `facet_contains(${TEXT_COLUMNS[filter.field]}, ?)`;
+      return "facet_contains(c.industry, ?)";
     case "tag":
       params.push(needle);
       return "EXISTS (SELECT 1 FROM contact_tags t WHERE t.contactId = c.id AND facet_contains(t.tag, ?))";
@@ -184,9 +182,11 @@ function facetSql(
     case "missing":
       switch (needle) {
         case "company":
+          params.push(JS_WHITESPACE);
+          return "c.company IS NULL OR trim(c.company, ?) = ''";
         case "location":
           params.push(JS_WHITESPACE);
-          return `c.${needle} IS NULL OR trim(c.${needle}, ?) = ''`;
+          return "c.location IS NULL OR trim(c.location, ?) = ''";
         case "email":
           params.push(JS_WHITESPACE);
           return "NOT EXISTS (SELECT 1 FROM contact_emails e WHERE e.contactId = c.id AND e.email IS NOT NULL AND trim(e.email, ?) != '')";
