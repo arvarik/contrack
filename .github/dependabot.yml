@@ -5,8 +5,9 @@
 # package version is usually found and pulled within days, so the wait keeps
 # most of them out of this repository.
 #
-# A security update ignores the cooldown and the schedule. Those come from the
-# "Dependabot security updates" setting, not from this file.
+# A security update ignores the cooldown and the schedule. The "Dependabot
+# security updates" setting turns them on, and the `npm-security` group below
+# puts every npm security update in one pull request.
 #
 # The Docker base image is pinned by its multi-arch SHA-256 digest on
 # node:26-trixie-slim, and Dependabot updates the digest weekly. A new major
@@ -31,6 +32,10 @@ updates:
       production-dependencies:
         dependency-type: production
         update-types: [minor, patch]
+      # One pull request for all npm security updates, not one per package.
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       # @dicebear/avataaars, bottts and lorelei are on 9.x and require
       # @dicebear/core ^9.0.0 as a peer dependency.
@@ -65,3 +70,5 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7

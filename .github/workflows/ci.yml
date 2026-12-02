@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: ["main"]
-    tags: ["v*"]
+    tags: ["v*.*.*"]
   pull_request:
     branches: ["main"]
   # Manual re-run.
@@ -59,7 +59,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: "npm"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -103,7 +103,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: "npm"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -145,7 +145,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: "npm"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -179,7 +179,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: "npm"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -215,7 +215,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: "npm"
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -231,10 +231,12 @@ jobs:
 
       - name: Cache Chromium
         id: browser-cache
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
 
       - name: Install Chromium
         if: steps.browser-cache.outputs.cache-hit != 'true'
@@ -258,6 +260,29 @@ jobs:
           path: playwright-report/
           retention-days: 14
 
+  workflow-lint:
+    name: Workflow Security Lint (zizmor · actionlint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit workflows with zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+
+      # Catches expression, syntax, and shellcheck errors across all workflows.
+      - name: Lint workflows with actionlint
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
   # ── Container image ────────────────────────────────────────────────────────
   # Each architecture builds on a runner of that architecture. Emulating arm64
   # through QEMU works but compiles this project's native modules
@@ -268,7 +293,7 @@ jobs:
   # digests into one multi-arch tag. This is the pattern docker/build-push-action
   # documents for splitting a build across runners.
   build-image:
-    needs: [checks, unit-tests, coverage, browser-a11y]
+    needs: [checks, unit-tests, coverage, browser-a11y, workflow-lint]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -287,7 +312,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify release tag is on origin/main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Tag ${GITHUB_REF_NAME} is not an ancestor of origin/main."
+            exit 1
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -315,10 +350,11 @@ jobs:
           sbom: true
 
       - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -373,13 +409,15 @@ jobs:
 
       - name: Create multi-arch manifest
         working-directory: /tmp/digests
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
         run: |
           # Word splitting is intentional: each substitution expands to a list
           # of separate arguments (-t tag -t tag, then one ref per digest).
           # shellcheck disable=SC2046
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+            $(printf "${IMAGE}@sha256:%s " *)
 
       - name: Verify both architectures are present
         run: |
@@ -481,7 +519,7 @@ jobs:
   # (for example with hand-written notes via `gh release create`), the signed
   # archive, its SHA-256 checksum and its provenance bundle are still attached.
   release:
-    needs: [checks, unit-tests, coverage, browser-a11y]
+    needs: [checks, unit-tests, coverage, browser-a11y, workflow-lint]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -493,7 +531,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify release tag is on origin/main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Tag ${GITHUB_REF_NAME} is not an ancestor of origin/main."
+            exit 1
+          fi
 
       - name: Build release source archive
         run: |
