@@ -20,6 +20,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A contact photo upload must be a JPEG, PNG, GIF, WebP or AVIF image by its
   bytes, not only by the type the upload names, so an SVG or a page sent as
   a PNG is refused and never served from your Contrack.
+- Outbound URL and DNS checks now block the full IPv6 link-local range
+  (`fe80::/10`), IPv6 multicast (`ff00::/8`), and other non-global
+  special-purpose IPv4 and IPv6 blocks (including `198.18.0.0/15`).
 
 ### Added
 

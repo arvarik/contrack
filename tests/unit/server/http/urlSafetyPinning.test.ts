@@ -33,12 +33,18 @@ describe("guardedLookup", () => {
     "10.0.0.8",
     "192.168.1.20",
     "169.254.169.254",
+    "198.18.0.1",
+    "198.19.255.254",
     "::1",
+    "fe81::1",
+    "febf::1",
+    "ff02::1",
     // IPv6 forms that EMBED a private IPv4: the guard must see through the
     // wrapping, such as the metadata address in ::ffff: form.
     "::ffff:169.254.169.254",
     "::ffff:172.16.0.9",
     "::ffff:100.64.0.1",
+    "::ffff:198.18.0.1",
     "::ffff:a9fe:a9fe", // 169.254.169.254 in hex-group form
     "64:ff9b::a9fe:a9fe", // NAT64 well-known prefix wrapping the same
   ])("blocks %s", async (address) => {

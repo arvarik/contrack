@@ -360,7 +360,7 @@ describe("CardDAV against a stub server", () => {
     expect((await runNow(s, icloud.id)).stats.contacts).toBe(1);
 
     // Plain http goes only to a private host, and only when that is allowed.
-    await expect(test({ url: "http://192.0.2.10/dav/" })).rejects.toThrow(
+    await expect(test({ url: "http://93.184.216.34/dav/" })).rejects.toThrow(
       /https:\/\//,
     );
     process.env.CONNECTORS_ALLOW_PRIVATE_HOSTS = "false";
