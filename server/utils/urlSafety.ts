@@ -16,58 +16,60 @@ import { AppError, ValidationError } from "./AppError.ts";
 /** Cap responses so a hostile page can't exhaust memory. */
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MB of HTML is plenty for <head>
 
-/**
- * True when the address is loopback, link-local, or RFC 1918 / ULA private, so
- * the unfurl endpoint cannot be an SSRF proxy into localhost services or cloud
- * metadata (169.254.169.254).
- */
-export function isPrivateAddress(address: string): boolean {
-  if (net.isIPv4(address)) {
-    const octets = address.split(".").map(Number);
-    const [a, b] = octets;
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) || // CGNAT
-      (a === 169 && b === 254) || // link-local / cloud metadata
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    );
-  }
-  const lower = address.toLowerCase();
+const NON_PUBLIC_IPV4: ReadonlyArray<readonly [string, number]> = [
+  ["0.0.0.0", 8], // "this network" / unspecified (RFC 1122)
+  ["10.0.0.0", 8], // private (RFC 1918)
+  ["100.64.0.0", 10], // CGNAT (RFC 6598)
+  ["127.0.0.0", 8], // loopback (RFC 1122)
+  ["169.254.0.0", 16], // link-local / cloud metadata (RFC 3927)
+  ["172.16.0.0", 12], // private (RFC 1918)
+  ["192.0.0.0", 24], // IETF protocol assignments (RFC 6890)
+  ["192.0.2.0", 24], // TEST-NET-1 documentation (RFC 5737)
+  ["192.88.99.0", 24], // deprecated 6to4 relay anycast (RFC 7526)
+  ["192.168.0.0", 16], // private (RFC 1918)
+  ["198.18.0.0", 15], // benchmarking (RFC 2544)
+  ["198.51.100.0", 24], // TEST-NET-2 documentation (RFC 5737)
+  ["203.0.113.0", 24], // TEST-NET-3 documentation (RFC 5737)
+  ["224.0.0.0", 4], // multicast (RFC 5771)
+  ["240.0.0.0", 4], // reserved & broadcast (RFC 1112 / 919)
+];
 
-  // An IPv6 address that embeds an IPv4 address is as private as the IPv4 it
-  // embeds (::ffff:169.254.169.254 is cloud metadata), so the IPv4 is
-  // extracted and checked with the full IPv4 policy:
-  //   ::ffff:a.b.c.d      IPv4-mapped (RFC 4291), dotted form
-  //   ::ffff:aabb:ccdd    IPv4-mapped, hex form
-  //   64:ff9b::a.b.c.d    NAT64 well-known prefix (RFC 6052)
-  const embedded = extractEmbeddedIPv4(lower);
-  if (embedded) return isPrivateAddress(embedded);
+const NON_PUBLIC_IPV6: ReadonlyArray<readonly [string, number]> = [
+  ["::", 96], // unspecified (::), loopback (::1), deprecated IPv4-compatible
+  ["::ffff:0:0:0", 96], // IPv4-translated (RFC 2765)
+  ["64:ff9b:1::", 48], // local-use NAT64 (RFC 8215)
+  ["100::", 64], // discard-only (RFC 6666)
+  ["2001::", 32], // Teredo tunneling (RFC 4380)
+  ["2001:2::", 48], // benchmarking (RFC 5180)
+  ["2001:db8::", 32], // documentation (RFC 3849)
+  ["2002::", 16], // 6to4 tunneling (RFC 3056)
+  ["fc00::", 7], // unique-local (RFC 4193)
+  ["fe80::", 10], // link-local unicast (RFC 4291)
+  ["fec0::", 10], // deprecated site-local (RFC 3879)
+  ["ff00::", 8], // multicast (RFC 4291)
+];
 
-  return (
-    lower === "::1" ||
-    lower === "::" ||
-    lower.startsWith("fe80:") || // link-local
-    lower.startsWith("fc") || // unique-local fc00::/7
-    lower.startsWith("fd")
-  );
+const nonPublicAddresses = new net.BlockList();
+for (const [subnet, prefix] of NON_PUBLIC_IPV4) {
+  // net.BlockList also matches IPv4-mapped IPv6 (::ffff:a.b.c.d and hex form)
+  // against IPv4 subnets; mirror each rule under the NAT64 well-known prefix.
+  nonPublicAddresses.addSubnet(subnet, prefix, "ipv4");
+  nonPublicAddresses.addSubnet(`64:ff9b::${subnet}`, 96 + prefix, "ipv6");
+}
+for (const [subnet, prefix] of NON_PUBLIC_IPV6) {
+  nonPublicAddresses.addSubnet(subnet, prefix, "ipv6");
 }
 
-/** The IPv4 inside an IPv4-mapped or NAT64 IPv6 address, or null. */
-function extractEmbeddedIPv4(lowerIPv6: string): string | null {
-  const mapped = lowerIPv6.match(/^::ffff:(.+)$/);
-  const nat64 = lowerIPv6.match(/^64:ff9b::(.+)$/);
-  const tail = mapped?.[1] ?? nat64?.[1];
-  if (!tail) return null;
-  if (net.isIPv4(tail)) return tail;
-  // Hex form: two 16-bit groups carrying the four octets.
-  const hex = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (!hex) return null;
-  const high = parseInt(hex[1], 16);
-  const low = parseInt(hex[2], 16);
-  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
+/**
+ * True when the address is private, loopback, link-local, multicast, or
+ * otherwise non-global, so outbound fetches cannot be used as an SSRF proxy
+ * into localhost services, internal networks, or cloud metadata.
+ */
+export function isPrivateAddress(address: string): boolean {
+  const family = net.isIP(address);
+  if (family === 4) return nonPublicAddresses.check(address, "ipv4");
+  if (family === 6) return nonPublicAddresses.check(address, "ipv6");
+  return false;
 }
 
 /**
