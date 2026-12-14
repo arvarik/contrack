@@ -160,7 +160,7 @@
     "lint-staged": "^17.6.2",
     "lucide-react": "^1.78.0",
     "maplibre-gl": "^6.19.0",
-    "motion": "^14.14.0",
+    "motion": "^15.0.1",
     "oxlint": "^1.94.0",
     "papaparse": "^5.7.1",
     "pmtiles": "^4.5.0",
